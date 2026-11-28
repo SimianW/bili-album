@@ -71,9 +71,12 @@ def read_tags(path: Path) -> dict:
     for key, atom in TEXT_ATOMS.items():
         v = t.get(atom)
         out[key] = (ARTIST_SEP.join(map(str, v)) if key in MULTI else str(v[0])) if v else ""
-        if key in MULTI:   # the names as stored; ALBUMARTISTS when another tagger wrote one joined aART
+        if key in MULTI:   # the names as stored; ALBUMARTISTS when another tagger wrote one joined aART;
+            # no freeform list and one value: tagged before one value per name, so split it
             free = [bytes(x).decode("utf-8", "replace") for x in t.get(MULTI[key]) or []]
-            out[key + "s"] = free if len(free) > len(v or []) else [str(x) for x in v or []]
+            vals = [str(x) for x in v or []]
+            out[key + "s"] = free if len(free) > len(vals) else vals if free or len(vals) != 1 else \
+                (split_artists(vals[0]) or vals)
     trk = t.get("trkn")
     out["track"], out["track_total"] = (trk[0] if trk else (0, 0))
     dsk = t.get("disk")

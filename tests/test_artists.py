@@ -123,6 +123,29 @@ def test_tags_hold_one_value_per_artist(tmp_path):
     assert t["\xa9ART"] == ["周杰伦"] and len(t["----:com.apple.iTunes:ARTISTS"]) == 1
 
 
+@needs_ffmpeg
+def test_older_files_with_one_joined_value_still_name_every_artist(tmp_path):
+    """Files tagged before one-value-per-name (one "周杰伦 & 费玉清" aART, no ALBUMARTISTS) are split
+    by the heuristics, so fix-library and the same-album check see two names; a file the tool
+    writes now (freeform list present) keeps its stored names, "/" inside a name included."""
+    from mutagen.mp4 import MP4
+    from bili_album.tag import read_tags, write_tags
+
+    f = tmp_path / "t.m4a"
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "sine=duration=1",
+                    "-c:a", "aac", str(f)], check=True)
+    m = MP4(str(f))
+    if m.tags is None:
+        m.add_tags()
+    m.tags["\xa9ART"], m.tags["aART"] = ["周杰伦 & 费玉清"], ["周杰伦 & 费玉清"]
+    m.save()
+    got = read_tags(f)
+    assert got["album_artists"] == ["周杰伦", "费玉清"] and got["artists"] == ["周杰伦", "费玉清"]
+    write_tags(f, {"title": "x", "artist": "A/B Project", "album": "y", "album_artist": "A/B Project",
+                   "track": 1}, known=["A/B Project"])
+    assert read_tags(f)["album_artists"] == ["A/B Project"]
+
+
 def test_library_files_an_album_under_its_first_artist(tmp_path):
     from bili_album.config import Config
     from bili_album.library import destination
