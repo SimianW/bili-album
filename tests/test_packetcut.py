@@ -355,3 +355,37 @@ def test_overlap_within_one_part_is_a_plan_problem(aac, tmp_path):
     from bili_album.apply import validate
     p = _apply_plan_file(tmp_path, [(aac, 0.0, 6.0), (aac, 5.0, 9.0)])
     assert any("overlap" in x for x in validate(json.loads(p.read_text())))
+
+
+def test_file_that_appears_during_the_cut_is_not_overwritten(aac, tmp_path, monkeypatch):
+    # The early "output exists" check passes, then another run writes the second file before the move.
+    from bili_album.apply import PlanError, apply_plan
+    p = _apply_plan_file(tmp_path, [(aac, 0.0, 5.0), (aac, 5.0, 10.0)], kind="compilation")
+    real = packetcut.cut_tracks
+
+    def cut_then_intrude(src, ranges, dsts, **k):
+        done = real(src, ranges, dsts, **k)
+        dsts[1].with_name("02-t2.m4a").write_bytes(b"other run")
+        return done
+    monkeypatch.setattr("bili_album.apply.cut_tracks", cut_then_intrude)
+    with pytest.raises(PlanError, match="output exists"):
+        apply_plan(p, tmp_path / "out")
+    left = sorted(x.name for x in (tmp_path / "out").rglob("*") if x.is_file())
+    assert left == ["02-t2.m4a"] and (tmp_path / "out/al/02-t2.m4a").read_bytes() == b"other run"
+
+
+def test_place_without_hard_links_still_never_overwrites(tmp_path, monkeypatch):
+    def no_links(*a):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(packetcut.os, "link", no_links)
+    staged = [tmp_path / ".s0", tmp_path / ".s1"]
+    for s in staged:
+        s.write_bytes(b"new " + s.name.encode())
+    (tmp_path / "b").write_bytes(b"other run")
+    with pytest.raises(FileExistsError) as e:
+        packetcut.place([(staged[0], tmp_path / "a"), (staged[1], tmp_path / "b")], overwrite=False)
+    assert e.value.filename == str(tmp_path / "b")
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["b"] and (tmp_path / "b").read_bytes() == b"other run"
+    staged[0].write_bytes(b"new")
+    packetcut.place([(staged[0], tmp_path / "a")], overwrite=False)
+    assert (tmp_path / "a").read_bytes() == b"new" and not staged[0].exists()

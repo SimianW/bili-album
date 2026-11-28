@@ -17,7 +17,9 @@ audio, and an overlap of at most ``OVERLAP`` (also allowed there) is a shared bo
 from __future__ import annotations
 
 import bisect
+import errno
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -151,6 +153,46 @@ def _verify(path: Path, stream: dict, samples: Fraction, hashes: list[str]) -> N
         raise PacketCutError(f"{path.name}: audio packets differ from the source range")
 
 
+
+def _move_new(src: Path, dst: Path) -> None:
+    """Move ``src`` to ``dst`` unless ``dst`` exists, as one step (no check-then-move race)."""
+    try:
+        os.link(src, dst)
+    except FileExistsError as e:
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dst)) from e
+    except OSError:
+        # No hard links here (exFAT, some network mounts: EPERM / ENOTSUP / EMLINK). An exclusive
+        # create still never overwrites; only the copy is not atomic, and it stays this run's file.
+        with open(src, "rb") as r:
+            with open(dst, "xb") as w:
+                try:
+                    shutil.copyfileobj(r, w)
+                except BaseException:
+                    dst.unlink(missing_ok=True)
+                    raise
+    src.unlink()
+
+
+def place(moves: list[tuple[Path, Path]], *, overwrite: bool) -> None:
+    """Move staged files onto their destinations. ``overwrite`` replaces existing files; without
+    it a destination that exists, even one another run created after the caller's own check,
+    raises FileExistsError (filename = that destination) and leaves it untouched. On any failure
+    every staged file is removed, and without ``overwrite`` so are the files this call placed."""
+    placed: list[Path] = []
+    try:
+        for src, dst in moves:
+            if overwrite:
+                src.replace(dst)
+            else:
+                _move_new(src, dst)
+            placed.append(dst)
+    except BaseException:
+        for d in placed if not overwrite else ():
+            d.unlink(missing_ok=True)
+        for src, _ in moves:
+            src.unlink(missing_ok=True)
+        raise
+
 def cut_tracks(src: Path, ranges: list[tuple[float, float]], dsts: list[Path], *,
                overwrite: bool = False) -> list[Cut]:
     """Cut ``ranges`` (seconds, increasing, non-overlapping) of ``src`` into ``dsts``.
@@ -223,8 +265,5 @@ def cut_tracks(src: Path, ranges: list[tuple[float, float]], dsts: list[Path], *
             for part in parts:
                 part.unlink(missing_ok=True)
             raise
-        for part, d in zip(parts, dsts):
-            if d.exists() and overwrite:
-                d.unlink()
-            shutil.move(part, d)
+        place(list(zip(parts, dsts)), overwrite=overwrite)
     return out

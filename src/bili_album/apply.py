@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .hints import fmt_ts
 from .media import audio_info, image_kind
-from .packetcut import Cut, PacketCutError, RangeError, cut_tracks
+from .packetcut import Cut, PacketCutError, RangeError, cut_tracks, place
 from .tag import OPTIONAL, REQUIRED, read_tags, write_tags
 
 DUR_TOL = 0.1
@@ -176,8 +176,11 @@ def apply_plan(plan_path: Path, outdir: Path, *, force: bool = False, make_zip: 
         if isinstance(e, PacketCutError):
             raise CutError([f"cut failed: {e}"]) from e
         raise
-    for s, f in zip(staged, files):
-        s.replace(f)
+    # Without --force a file that appeared during the cut (another run) is never overwritten.
+    try:
+        place(list(zip(staged, files)), overwrite=force)
+    except FileExistsError as e:
+        raise PlanError([f"output exists (use --force to overwrite): {e.filename}"]) from e
     for t, dst in zip(tracks, files):
         span = f"{fmt_ts(t['start'])}-{fmt_ts(t['end'])}"
         comment = f"{url} {span}".strip() if url else f"{plan['source'].get('title', '')} {span}".strip()
