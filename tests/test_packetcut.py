@@ -56,6 +56,21 @@ def test_length_ends_where_the_last_packet_ends(aac):
     assert timeline(aac, audio_stream(aac))[0] == 10 * RATE
 
 
+
+def test_edit_list_ending_past_the_last_frame_is_kept(aac, tmp_path):
+    # Real downloads give the edit list whole milliseconds, ending a few samples past the last
+    # frame; ffmpeg 6.1 / 7.0 then stretch the last packet's duration to it (8.1 does not).
+    data = bytearray(aac.read_bytes())
+    at = data.find(b"elst") + 12             # the first entry's duration, in movie ticks (ms)
+    data[at:at + 4] = (10006).to_bytes(4, "big")
+    src = tmp_path / "src.m4a"
+    src.write_bytes(bytes(data))
+    length = timeline(src, audio_stream(src))[0]
+    assert 10 * RATE <= length <= 10006 * RATE // 1000
+    [c] = cut_tracks(src, [(8.0, 10.0)], [tmp_path / "x.m4a"])
+    assert c.end * RATE == pytest.approx(length)
+
+
 def test_verify_rejects_a_wrong_length(aac, tmp_path):
     d = tmp_path / "x.m4a"
     [c] = cut_tracks(aac, [(6.71, 10.0)], [d])

@@ -80,7 +80,7 @@ def timeline(path: Path, stream: dict) -> tuple[Fraction, list[str], list[Fracti
 
     The length is where the last packet ends on the container's timeline, not the decoded sample
     count: an AAC encoder pads the last 1024-sample frame and the MP4 trims that padding only
-    through the last sample's duration (``stts``, e.g. 768); ffmpeg 6.1, 7.0 and 8.1 still decode
+    through the last packet's duration (``stts`` / edit list end, e.g. 768); ffmpeg 6.1-8.1 decode
     the whole frame. Counting decoded samples made the last track's planned length too long by the
     padding (256 samples for 10 s at 48 kHz), while its file, which keeps that duration, was right."""
     j = _ffprobe(path, "-select_streams", str(stream["index"]), "-show_data_hash", "sha256",
@@ -104,7 +104,10 @@ def timeline(path: Path, stream: dict) -> tuple[Fraction, list[str], list[Fracti
     if any(a >= b for a, b in zip(positions, positions[1:])):
         raise PacketCutError(f"{path.name}: packet timestamps are not strictly increasing")
     length = positions[-1] + int(packets[-1].get("duration") or 0) * per_tick
-    if not positions[-1] < length <= decoded:   # the container can trim decoded audio, never add to it
+    # An edit list in whole ms can end a few samples past the last frame; ffmpeg 6.1 / 7.0 stretch the
+    # last packet to it (1032 or 1048 for 1024 samples in real downloads); the copied file keeps
+    # that duration, so it still matches. More than a frame past the decoded audio is broken.
+    if not positions[-1] < length <= decoded + int(frames[-1]["nb_samples"]):
         raise PacketCutError(f"{path.name}: the last packet's duration does not fit the decoded audio")
     return length, [p["data_hash"] for p in packets], positions
 
