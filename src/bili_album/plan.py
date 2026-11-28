@@ -595,7 +595,7 @@ class Planner:
                 if kind == "compilation" or ft is None:
                     continue
                 if not ft.artist:
-                    ft.artist = tt.artist
+                    ft.artist, ft.artists = tt.artist, tt.artists
                 tt = ft
             if (tt.provider, tt.id) != (t.provider, t.id) or full.title != al.title:
                 seg.evidence.append(ev("catalog_duration", f"release: {full.artist} - {full.title} "
@@ -1396,6 +1396,7 @@ class Planner:
                 "lyrics": lyr,
                 "cover_path": cover,
                 "catalog": {"provider": s.cat.provider, "id": s.cat.id} if s.cat else {"provider": "", "id": ""},
+                "catalog_artists": list(s.cat.artists) if s.cat and artist == s.cat.artist else [],  # kept whole
                 "confidence": round(max(0.0, min(1.0, conf)), 2),
                 "evidence": [{k: v for k, v in e.items() if not k.startswith("_")} for e in ev_list],
             }
@@ -1432,8 +1433,6 @@ class Planner:
             if cat_total and abs(covered - cat_total) > max(15.0, 0.03 * cat_total):
                 self.review.append(f"durations: tracks span {covered:.1f}s but the matched catalog tracks add up "
                                    f"to {cat_total:.1f}s")
-        if kind == "compilation" and self.o.text_hints is False:
-            pass
         cat_info = {"provider": album.provider, "id": album.id, "url": album.url} if album else \
             {"provider": "", "id": "", "url": ""}
         if self.rec.exhausted:
@@ -1456,11 +1455,12 @@ class Planner:
                 "text_hints": self.o.text_hints, "refine": self.o.refine, "refine_options": dict(self.o.refine_options),
                 "derivative": bool(self.derivative),
             },
-            "kind": kind,
-            "kind_reason": self.kind_reason,
+            "kind": kind, "kind_reason": self.kind_reason,
             "album": {"title": alb_title, "artist": alb_artist, "year": year, "genre": genre,
                       "track_total": track_total, "disc_total": disc_total, "cover_path": cover,
                       "catalog": cat_info,
+                      "catalog_artists": list(album.artists) if album else next(   # no album: the track it came from
+                          (t["catalog_artists"] for t in tracks if t["catalog_artists"] and t["artist"] == alb_artist), []),
                       "match_reason": getattr(self, "album_reason", "")},
             "tracks": tracks,
             "needs_review": bool(self.review),

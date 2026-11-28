@@ -311,7 +311,8 @@ class _Run:
             self.job.error_code = d.get("reason_code") or "not_listed_in_time"
             self.job.error_detail = str(d.get("reason") or "")
             return import_reason(self.job.error_code)
-        raise RuntimeError(f"import ended with status {st}: {d.get('reason')}")
+        code = f" ({d['reason_code']})" if d.get("reason_code") else ""      # messages.explain reads it
+        raise RuntimeError(f"import ended with status {st}{code}: {d.get('reason')}")
 
     # -- flows ---------------------------------------------------------------------
 

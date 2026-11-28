@@ -101,6 +101,51 @@ def test_duplicate_then_replace(tmp_path, album_dir):
     assert not (dest / "extra.m4a").exists() and len(list(dest.iterdir())) == 3
 
 
+def _duet(root: Path, guest: str) -> Path:
+    d = root / guest / "X"
+    d.mkdir(parents=True)
+    tone(d / "01-X.m4a", {"title": "X", "artist": f"周杰伦/{guest}", "album": "X",
+                          "album_artist": f"周杰伦/{guest}", "track": 1, "track_total": 1})
+    return d
+
+
+def test_same_folder_other_artists_is_a_path_conflict_never_replaced(tmp_path):
+    c = cfg(tmp_path)
+    a, b = _duet(tmp_path / "out", "费玉清"), _duet(tmp_path / "out", "Lara")
+    jf = dict(jellyfin=FakeJellyfin(tracks=1), poll_interval=0.01, settle_timeout=0)
+    assert import_album(a, config=c, **jf).status == "imported"
+    dest = c.library_dir / "周杰伦" / "X"
+    before = {p.name: p.read_bytes() for p in dest.iterdir()}
+    for kw in ({}, {"replace": True}, {"dry_run": True}, {"dry_run": True, "replace": True}):
+        res = import_album(b, config=c, **jf, **kw)
+        assert (res.status, res.reason_code) == ("failed", "path_conflict"), kw
+        assert res.existing == ["01-X.m4a"] and not res.replaced
+        assert str(dest) in res.reason and "费玉清" in res.reason and "Lara" in res.reason
+    assert {p.name: p.read_bytes() for p in dest.iterdir()} == before
+    # The same album again is still an ordinary, replaceable duplicate.
+    assert import_album(a, config=c, **jf).status == "duplicate"
+    rep = import_album(a, config=c, **jf, replace=True)
+    assert rep.status == "imported" and rep.replaced
+
+
+def test_same_album_artists_in_any_case_or_order_are_the_same_album(tmp_path):
+    from bili_album.album_folder import path_conflict
+    d = _duet(tmp_path, "Lara")
+    assert path_conflict(d, ["lara", "周杰伦"]) == ""
+    assert path_conflict(d, ["周杰伦"]) and path_conflict(d, ["周杰伦", "Lara", "费玉清"])
+
+
+def test_folder_without_readable_artists_is_a_path_conflict(tmp_path, album_dir):
+    c = cfg(tmp_path)
+    dest = c.library_dir / "周杰伦" / "范特西"
+    dest.mkdir(parents=True)
+    (dest / "notes.txt").write_text("hand-made")
+    for kw in ({}, {"replace": True}):
+        res = import_album(album_dir, config=c, jellyfin=FakeJellyfin(), **kw)
+        assert (res.status, res.reason_code) == ("failed", "path_conflict")
+    assert [p.name for p in dest.iterdir()] == ["notes.txt"]
+
+
 def test_dry_run_copies_nothing(tmp_path, album_dir):
     c = cfg(tmp_path)
     res = import_album(album_dir, config=c, dry_run=True, jellyfin=FakeJellyfin())

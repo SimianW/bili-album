@@ -37,6 +37,7 @@ Z = {
     "not_listed_in_time": "文件已放进音乐库，但 Jellyfin 在规定时间内还没显示这张专辑。稍后刷新媒体库即可。",
     "tracks_incomplete": "文件已放进音乐库，但 Jellyfin 还没显示全部曲目。稍后刷新媒体库即可。",
     "jellyfin_not_configured": "文件已放进音乐库，但没有配置 Jellyfin，无法确认导入结果。",
+    "path_conflict": "音乐库同一位置已有另一张专辑（艺人不同），没有导入，也没有覆盖。",
     "review_failed": "模型复核失败（服务不可用或回答无效），已跳过复核，方案需要人工确认后再导入。",
     "review_timeout": "模型复核超时，已跳过复核，方案需要人工确认后再导入。",
     "review_not_configured": "没有配置复核模型，已跳过复核，方案需要人工确认后再导入。",
@@ -70,6 +71,9 @@ def explain(exc: BaseException | str, stage: str = "") -> Explained:
     def out(code: str, zh: str | None = None) -> Explained:
         return Explained(code, zh or Z[code], detail)
 
+    m = re.search(r"import ended with status failed \((\w+)\)", text)     # library.import_album's reason_code
+    if m and m.group(1) in Z:
+        return out(m.group(1))
     if "apply reported problems" in text:
         return out("cut_check_failed")
     if problems is not None:                                   # apply.PlanError

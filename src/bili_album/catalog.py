@@ -1,8 +1,7 @@
 """Music catalogs behind one interface: NetEase Cloud Music and the iTunes Search API.
 
-Both are reachable without keys. MusicBrainz is not used: it rejected a bare
-client during setup and wants contact details in the User-Agent, which this
-tool does not send.
+Both are reachable without keys. MusicBrainz is not used: it rejected a bare client during setup
+and wants contact details in the User-Agent, which this tool does not send.
 
 The main entry point is :meth:`Catalog.find_album`, which searches several
 candidate strings, fetches tracklists for the best-named candidates, and ranks
@@ -40,6 +39,7 @@ class CatTrack:
     provider: str = ""
     composer: str = ""
     lyrics: str = ""
+    artists: tuple[str, ...] = ()      # the provider's names one by one (NetEase); ``artist`` is their "/"-join
 
 
 @dataclass
@@ -55,6 +55,7 @@ class CatAlbum:
     cover_url: str = ""
     track_count: int = 0
     tracks: list[CatTrack] = field(default_factory=list)
+    artists: tuple[str, ...] = ()      # as CatTrack.artists (iTunes: empty, one string only)
 
     @property
     def total(self) -> float:
@@ -133,12 +134,11 @@ class NetEase(Provider):
             d = dt.datetime.fromtimestamp(pt / 1000, dt.UTC) + dt.timedelta(hours=8)
             date, year = d.strftime("%Y-%m-%d"), d.strftime("%Y")
         artists = a.get("artists") or ([a["artist"]] if a.get("artist") else [])
+        names = tuple(x["name"] for x in artists if x.get("name"))
         return CatAlbum(
-            provider="netease", id=str(a["id"]), title=a.get("name", ""),
-            artist=" & ".join(x.get("name", "") for x in artists if x.get("name")) or "",
+            provider="netease", id=str(a["id"]), title=a.get("name", ""), artist="/".join(names), artists=names,
             url=f"https://music.163.com/#/album?id={a['id']}", year=year, release_date=date,
-            cover_url=(a.get("picUrl") or "").replace("http://", "https://"),
-            track_count=int(a.get("size") or 0))
+            cover_url=(a.get("picUrl") or "").replace("http://", "https://"), track_count=int(a.get("size") or 0))
 
     def search_albums(self, q: str) -> list[CatAlbum]:
         j = self._get("/api/search/get", {"s": q, "type": 10, "limit": 10, "offset": 0},
@@ -155,10 +155,10 @@ class NetEase(Provider):
                 disc = int(str(s.get("cd") or "1").split("/")[0] or 1)
             except ValueError:
                 disc = 1
-            tracks.append(CatTrack(
-                title=s.get("name", ""), artist=" & ".join(x["name"] for x in s.get("ar") or [] if x.get("name")),
-                duration=(s.get("dt") or 0) / 1000.0, number=int(s.get("no") or 0), disc=disc,
-                id=str(s.get("id", "")), provider="netease"))
+            names = tuple(x["name"] for x in s.get("ar") or [] if x.get("name"))
+            tracks.append(CatTrack(title=s.get("name", ""), artist="/".join(names), artists=names,
+                                   duration=(s.get("dt") or 0) / 1000.0, number=int(s.get("no") or 0), disc=disc,
+                                   id=str(s.get("id", "")), provider="netease"))
         full.tracks = drop_full_length(tracks)
         if full.tracks and len({t.disc for t in full.tracks}) == 1:
             for t in full.tracks:
@@ -173,13 +173,13 @@ class NetEase(Provider):
         out = []
         for s in (j.get("result") or {}).get("songs") or []:
             al = s.get("album") or {}
-            t = CatTrack(title=s.get("name", ""),
-                         artist=" & ".join(x["name"] for x in s.get("artists") or [] if x.get("name")),
+            names = tuple(x["name"] for x in s.get("artists") or [] if x.get("name"))
+            t = CatTrack(title=s.get("name", ""), artist="/".join(names), artists=names,
                          duration=(s.get("duration") or 0) / 1000.0, number=int(s.get("no") or 0),
                          id=str(s.get("id", "")), provider="netease")
             al_artists = [al["artist"]] if (al.get("artist") or {}).get("name") else (s.get("artists") or [])
             out.append((t, self._summary({**al, "artists": al_artists}) if al.get("id") else
-                        CatAlbum("netease", "", "", t.artist)))
+                        CatAlbum("netease", "", "", t.artist, artists=t.artists)))
         return out
 
     def lyrics(self, t: CatTrack) -> tuple[str, str]:
