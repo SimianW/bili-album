@@ -203,8 +203,9 @@ _ALBUM_JSON = {"code": 200, "songs": [_SONG], "album": {"id": 7, "name": "合作
                                                        "artists": [{"name": "A/B Project"}, {"name": "周杰伦"}]}}
 
 
-def _netease_plan(tmp_path, album_json):
-    """Offline NetEase album -> Planner._assemble (one segment on its first track) -> plan, plus
+def _netease_plan(tmp_path, album_json, kind="single", with_album=True):
+    """Offline NetEase album -> Planner._assemble (one segment on its first track; ``with_album=False``:
+    no catalog album, as when only tracks matched) -> plan, plus
     ``cut_and_file(plan, name)``: apply_plan, the written artist tags, and the dry-run import folder."""
     import json
     from types import SimpleNamespace
@@ -225,7 +226,8 @@ def _netease_plan(tmp_path, album_json):
     p.rec = SimpleNamespace(exhausted=False)
     vi = SimpleNamespace(url="", bvid="", title=album.title, uploader="")
     ainfo = {"codec": "aac", "bitrate_kbps": 128, "sample_rate": 44100}
-    plan = p._assemble(vi, audio, ainfo, [], "single", [Seg(0.0, 4.0, cat=album.tracks[0])], album, 4.0)
+    segs = [Seg(0.0, 4.0, title=album.tracks[0].title, artist=album.tracks[0].artist, cat=album.tracks[0])]
+    plan = p._assemble(vi, audio, ainfo, [], kind, segs, album if with_album else None, 4.0)
     cfg = Config(library_dir=tmp_path / "lib", jellyfin_library_path="/media/music")
     (tmp_path / "lib").mkdir()
 
@@ -267,3 +269,17 @@ def test_catalog_names_split_each_credit_with_its_own_names(tmp_path):
     assert tags["aART"] == tags["ALBUMARTISTS"] == ["A", "B"]
     assert tags["©ART"] == tags["ARTISTS"] == ["A/B"]
     assert Path(dest).parent == tmp_path / "lib" / "A"
+
+
+@needs_ffmpeg
+def test_compilation_without_catalog_album_keeps_its_track_credit_whole(tmp_path):
+    """No catalog album, every track by one catalog artist "A/B Project": the album artist comes
+    from the tracks, and so do the names it is split with."""
+    song = {"name": "X", "id": 70, "no": 1, "dt": 4000, "cd": "1", "ar": [{"name": "A/B Project"}]}
+    album_json = {"code": 200, "songs": [song], "album": {"id": 7, "name": "现场", "size": 1,
+                                                          "artists": [{"name": "A/B Project"}]}}
+    _, plan, cut_and_file = _netease_plan(tmp_path, album_json, kind="compilation", with_album=False)
+    assert plan["album"]["artist"] == "A/B Project"
+    tags, dest = cut_and_file(plan, "compilation")
+    assert tags["aART"] == tags["ALBUMARTISTS"] == tags["©ART"] == ["A/B Project"]
+    assert Path(dest).parent == tmp_path / "lib" / "A_B Project"
