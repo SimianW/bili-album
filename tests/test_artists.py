@@ -203,8 +203,9 @@ _ALBUM_JSON = {"code": 200, "songs": [_SONG], "album": {"id": 7, "name": "合作
                                                        "artists": [{"name": "A/B Project"}, {"name": "周杰伦"}]}}
 
 
-@needs_ffmpeg
-def test_catalog_artist_names_stay_whole_in_tags_and_folder(tmp_path):
+def _netease_plan(tmp_path, album_json):
+    """Offline NetEase album -> Planner._assemble (one segment on its first track) -> plan, plus
+    ``cut_and_file(plan, name)``: apply_plan, the written artist tags, and the dry-run import folder."""
     import json
     from types import SimpleNamespace
     from mutagen.mp4 import MP4
@@ -215,16 +216,14 @@ def test_catalog_artist_names_stay_whole_in_tags_and_folder(tmp_path):
     from bili_album.library import import_album
     from bili_album.plan import Planner, PlanOptions, Seg
 
-    album = NetEase(_NeteaseHttp(_ALBUM_JSON)).album(CatAlbum("netease", "7", "合作曲", ""))
-    assert album.artist == album.tracks[0].artist == "A/B Project/周杰伦"     # string comparisons unchanged
-    assert list(album.artists) == list(album.tracks[0].artists) == ["A/B Project", "周杰伦"]
+    album = NetEase(_NeteaseHttp(album_json)).album(CatAlbum("netease", "7", album_json["album"]["name"], ""))
     audio = tmp_path / "v.m4a"
     subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "sine=duration=4",
                     "-c:a", "aac", str(audio)], check=True)
     p = Planner(PlanOptions(workdir=tmp_path))
-    p.catalog, p.guess, p.workdir = Catalog(None, []), guess_from_title("合作曲"), tmp_path
+    p.catalog, p.guess, p.workdir = Catalog(None, []), guess_from_title(album.title), tmp_path
     p.rec = SimpleNamespace(exhausted=False)
-    vi = SimpleNamespace(url="", bvid="", title="合作曲", uploader="")
+    vi = SimpleNamespace(url="", bvid="", title=album.title, uploader="")
     ainfo = {"codec": "aac", "bitrate_kbps": 128, "sample_rate": 44100}
     plan = p._assemble(vi, audio, ainfo, [], "single", [Seg(0.0, 4.0, cat=album.tracks[0])], album, 4.0)
     cfg = Config(library_dir=tmp_path / "lib", jellyfin_library_path="/media/music")
@@ -238,11 +237,33 @@ def test_catalog_artist_names_stay_whole_in_tags_and_folder(tmp_path):
         free = {k: [bytes(x).decode() for x in t[f"----:com.apple.iTunes:{k}"]] for k in ("ARTISTS", "ALBUMARTISTS")}
         tags = {"©ART": t["\xa9ART"], "aART": t["aART"], **free}
         return tags, import_album(path, config=cfg, dry_run=True).dest
+    return album, plan, cut_and_file
 
+
+@needs_ffmpeg
+def test_catalog_artist_names_stay_whole_in_tags_and_folder(tmp_path):
+    album, plan, cut_and_file = _netease_plan(tmp_path, _ALBUM_JSON)
+    assert album.artist == album.tracks[0].artist == "A/B Project/周杰伦"     # string comparisons unchanged
+    assert list(album.artists) == list(album.tracks[0].artists) == ["A/B Project", "周杰伦"]
     tags, dest = cut_and_file(plan, "catalog")
     assert tags == {k: ["A/B Project", "周杰伦"] for k in ("©ART", "aART", "ARTISTS", "ALBUMARTISTS")}
     assert Path(dest).parent == tmp_path / "lib" / "A_B Project"
     # The same text typed by hand (no catalog names) is split by the usual rules.
     del plan["album"]["catalog_artists"]
+    plan["tracks"][0].pop("catalog_artists", None)
     tags, dest = cut_and_file(plan, "typed")
     assert tags["©ART"] == ["A", "B Project", "周杰伦"] and Path(dest).parent.name == "A"
+
+
+@needs_ffmpeg
+def test_catalog_names_split_each_credit_with_its_own_names(tmp_path):
+    """The album credits two artists A and B; the track credits one artist named "A/B". Each field
+    is split with the names of its own credit, so the album is not filed under one "A/B"."""
+    song = {"name": "X", "id": 70, "no": 1, "dt": 4000, "cd": "1", "ar": [{"name": "A/B"}]}
+    album_json = {"code": 200, "songs": [song], "album": {"id": 7, "name": "合作曲", "size": 1,
+                                                          "artists": [{"name": "A"}, {"name": "B"}]}}
+    _, plan, cut_and_file = _netease_plan(tmp_path, album_json)
+    tags, dest = cut_and_file(plan, "credits")
+    assert tags["aART"] == tags["ALBUMARTISTS"] == ["A", "B"]
+    assert tags["©ART"] == tags["ARTISTS"] == ["A/B"]
+    assert Path(dest).parent == tmp_path / "lib" / "A"

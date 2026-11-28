@@ -32,16 +32,18 @@ REQUIRED = ("title", "artist", "album", "album_artist", "track")
 OPTIONAL = ("disc", "year", "genre", "composer", "lyrics", "comment", "cover")
 
 
-def write_tags(path: Path, tags: dict, cover: Path | None = None, *, known=()) -> None:
-    """``tags`` keys: TEXT_ATOMS names plus track, track_total, disc, disc_total. ``known``: catalog
-    names kept whole when artist fields are split (``artists.split_artists``)."""
+def write_tags(path: Path, tags: dict, cover: Path | None = None, *, known=(), track_known=()) -> None:
+    """``tags`` keys: TEXT_ATOMS names plus track, track_total, disc, disc_total. ``known``: the album's
+    catalog names, kept whole when artist fields are split (``artists.split_artists``); ``track_known``:
+    the track's own, used for ``artist`` instead when given."""
     m = MP4(str(path))
     if m.tags is None:
         m.add_tags()
     t = m.tags
     for key, atom in TEXT_ATOMS.items():
         v = tags.get(key)
-        values = (split_artists(str(v), known) or [str(v)]) if v and key in MULTI else [str(v)] if v else []
+        names = (track_known or known) if key == "artist" else known
+        values = (split_artists(str(v), names) or [str(v)]) if v and key in MULTI else [str(v)] if v else []
         if values:
             t[atom] = values
         elif atom in t:

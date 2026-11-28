@@ -24,7 +24,6 @@ from pathlib import Path
 from . import analyze as an
 from .align import align, snap
 from .analyze import Candidate
-from .artists import catalog_names
 from .bilibili import Bilibili, Part, VideoInfo, extract_bvid
 from .catalog import (DERIVED_TRACK, AlbumMatch, CatAlbum, Catalog, CatTrack, latin_only, rank_releases,
                       release_kind)
@@ -1397,6 +1396,7 @@ class Planner:
                 "lyrics": lyr,
                 "cover_path": cover,
                 "catalog": {"provider": s.cat.provider, "id": s.cat.id} if s.cat else {"provider": "", "id": ""},
+                "catalog_artists": list(s.cat.artists) if s.cat and artist == s.cat.artist else [],  # kept whole
                 "confidence": round(max(0.0, min(1.0, conf)), 2),
                 "evidence": [{k: v for k, v in e.items() if not k.startswith("_")} for e in ev_list],
             }
@@ -1460,7 +1460,7 @@ class Planner:
             "album": {"title": alb_title, "artist": alb_artist, "year": year, "genre": genre,
                       "track_total": track_total, "disc_total": disc_total, "cover_path": cover,
                       "catalog": cat_info,
-                      "catalog_artists": catalog_names(album, *(s.cat for s in segs)),   # kept whole in tags
+                      "catalog_artists": list(album.artists) if album else tracks[0]["catalog_artists"] if kind == "single" else [],
                       "match_reason": getattr(self, "album_reason", "")},
             "tracks": tracks,
             "needs_review": bool(self.review),

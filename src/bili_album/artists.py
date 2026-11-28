@@ -8,8 +8,9 @@ turns on the library's custom tag delimiters (default ``/ | ; \\``). So the tool
   ``ARTIST_SEP``, the first of Jellyfin's default delimiters;
 - writes every name as its own value in ``©ART`` / ``aART`` and in the ``ARTISTS`` /
   ``ALBUMARTISTS`` freeform tags (:mod:`bili_album.tag`), and reads them back joined with ``"/"``;
-- keeps whole the names a catalog listed one by one (the plan's ``album.catalog_artists``, from
-  NetEase's artist arrays), so "A/B Project" from the catalog stays one artist;
+- keeps whole the names a catalog listed one by one (NetEase's artist arrays), so "A/B Project"
+  from the catalog stays one artist: each credit with its own names, ``album_artist`` with the
+  plan's ``album.catalog_artists`` and ``artist`` with the track's ``catalog_artists``;
 - files an album under its first album artist (``LIBRARY_DIR/<first>/<album>``).
 
 :func:`split_artists` recognises names joined with Jellyfin's delimiters (``/ | ; \\`` and their
@@ -98,12 +99,6 @@ def join_artists(names) -> str:
             if x.casefold() not in {y.casefold() for y in out}:
                 out.append(x)
     return ARTIST_SEP.join(out)
-
-
-def catalog_names(*items) -> list[str]:
-    """The names catalogs listed one by one (``CatAlbum.artists`` / ``CatTrack.artists``) for
-    ``items`` (None skipped), in order, without repeats: the plan's ``album.catalog_artists``."""
-    return list(dict.fromkeys(n for it in items if it is not None for n in getattr(it, "artists", ()) or () if n))
 
 
 def first_artist(value: str) -> str:
