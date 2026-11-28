@@ -73,10 +73,16 @@ def audio_stream(path: Path) -> dict:
     return streams[0]
 
 
-def timeline(path: Path, stream: dict) -> tuple[int, list[str], list[Fraction]]:
-    """(decoded sample count, packet hashes, packet start positions in samples from the first frame)."""
+def timeline(path: Path, stream: dict) -> tuple[Fraction, list[str], list[Fraction]]:
+    """(audio length in samples, packet hashes, packet start positions in samples from the first frame).
+
+    The length is where the last packet ends on the container's timeline, not the decoded sample
+    count: an AAC encoder pads the last 1024-sample frame and the MP4 trims that padding only
+    through the last sample's duration (``stts``, e.g. 768); ffmpeg 6.1, 7.0 and 8.1 still decode
+    the whole frame. Counting decoded samples made the last track's planned length too long by the
+    padding (256 samples for 10 s at 48 kHz), while its file, which keeps that duration, was right."""
     j = _ffprobe(path, "-select_streams", str(stream["index"]), "-show_data_hash", "sha256",
-                 "-show_entries", "frame=nb_samples,best_effort_timestamp:packet=pts,data_hash")
+                 "-show_entries", "frame=nb_samples,best_effort_timestamp:packet=pts,duration,data_hash")
     items = j.get("packets_and_frames") or []
     frames = [i for i in items if i.get("type") == "frame"]
     packets = [i for i in items if i.get("type") == "packet"]
@@ -95,7 +101,10 @@ def timeline(path: Path, stream: dict) -> tuple[int, list[str], list[Fraction]]:
     positions = [(p["pts"] - origin) * per_tick for p in packets]
     if any(a >= b for a, b in zip(positions, positions[1:])):
         raise PacketCutError(f"{path.name}: packet timestamps are not strictly increasing")
-    return decoded, [p["data_hash"] for p in packets], positions
+    length = positions[-1] + int(packets[-1].get("duration") or 0) * per_tick
+    if not positions[-1] < length <= decoded:   # the container can trim decoded audio, never add to it
+        raise PacketCutError(f"{path.name}: the last packet's duration does not fit the decoded audio")
+    return length, [p["data_hash"] for p in packets], positions
 
 
 def packet_ranges(ranges: list[tuple[float, float]], rate: int, samples: int,

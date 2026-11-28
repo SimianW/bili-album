@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -47,6 +48,22 @@ def test_contiguous_tracks_share_no_packet_and_drop_none(aac, tmp_path):
         assert info["codec"] == "aac" and info["start_time"] >= 0
         assert info["duration"] == pytest.approx(c.end - c.start, abs=0.002)
 
+
+
+def test_length_ends_where_the_last_packet_ends(aac):
+    # The AAC encoder pads the last frame; the MP4 trims it with the last packet's duration, but
+    # ffmpeg (6.1 to 8.1) still decodes the whole frame. The length is the container's: 10 s.
+    assert timeline(aac, audio_stream(aac))[0] == 10 * RATE
+
+
+def test_verify_rejects_a_wrong_length(aac, tmp_path):
+    d = tmp_path / "x.m4a"
+    [c] = cut_tracks(aac, [(6.71, 10.0)], [d])
+    stream, length = audio_stream(aac), Fraction(round((c.end - c.start) * RATE))
+    packetcut._verify(d, stream, length, hashes(d))
+    for wrong in (length - 256, length + 256):   # the 256-sample padding of the last AAC frame
+        with pytest.raises(PacketCutError, match="length"):
+            packetcut._verify(d, stream, wrong, hashes(d))
 
 def test_gaps_are_left_out(aac, tmp_path):
     cuts = cut_tracks(aac, [(1.0, 2.0), (4.0, 5.0)], [tmp_path / "a.m4a", tmp_path / "b.m4a"])
