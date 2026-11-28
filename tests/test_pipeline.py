@@ -196,6 +196,12 @@ def test_import_messages_unconfirmed_and_normalized(tmp_path):
                                                        "normalize_error": "JellyfinError: 500",
                                                        "warnings": ["could not correct"]}), config=CFG)
     assert "仍可能显示繁体" in job.message and job.warnings == ["could not correct"]
+    job = ingest("u", tmp_path / "d", steps=imp_with({"status": "failed", "reason_code": "path_conflict",
+                                                       "reason": "/lib/周杰伦/X already holds another album"}),
+                 config=CFG)
+    assert job.status == "failed" and job.error_code == "path_conflict"
+    assert job.error == "导入失败：音乐库同一位置已有另一张专辑（艺人不同），没有导入，也没有覆盖。"
+    assert "/lib/周杰伦/X already holds another album" in job.error_detail
 
 
 def test_rejected_edit_reason_is_fully_chinese_in_job(tmp_path):
