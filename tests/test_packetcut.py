@@ -71,6 +71,37 @@ def test_edit_list_ending_past_the_last_frame_is_kept(aac, tmp_path):
     assert c.end * RATE == pytest.approx(length)
 
 
+
+def retime(src: Path, dst: Path, shift: str) -> Path:
+    """Copy ``src`` with every packet's timestamps moved by ``shift`` samples (N = packet number)."""
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(src), "-c:a", "copy", "-bsf:a",
+                    f"setts=pts=PTS+{shift}:dts=DTS+{shift}", str(dst)], check=True)
+    return dst
+
+
+def test_irregular_timestamps_of_dash_downloads_are_cut(aac, tmp_path):
+    # Like real downloads: stts entries of 1008 and 1088 for 1024-sample frames, so the pts wander
+    # up to 48 samples from the decoded count. Cuts are placed and verified on the pts timeline.
+    src = retime(aac, tmp_path / "src.m4a", "-16*mod(N\\,5)")
+    dsts = [tmp_path / f"{i}.m4a" for i in range(3)]
+    cuts = cut_tracks(src, [(0.0, 3.3), (3.3, 6.71), (6.71, 10.0)], dsts)
+    assert [c.mode for c in cuts] == ["packets"] * 3
+    assert sum((hashes(d) for d in dsts), []) == hashes(src)
+
+
+
+def test_a_steady_drift_past_half_a_frame_in_total_is_cut(aac, tmp_path):
+    # A long download with a 1023 every 62 frames drifts 45 samples a minute: each frame is close to
+    # where the last one ended, though the total passes 512. Here 2 a frame: 938 after 10 s.
+    src = retime(aac, tmp_path / "src.m4a", "-2*N")
+    [c] = cut_tracks(src, [(8.0, 10.0)], [tmp_path / "x.m4a"])
+    assert c.mode == "packets"
+
+def test_a_timestamp_jump_beyond_half_a_frame_is_rejected(aac, tmp_path):
+    src = retime(aac, tmp_path / "src.m4a", "600*gte(N\\,200)")   # a 600-sample gap at packet 200
+    with pytest.raises(PacketCutError, match="diverge"):
+        timeline(src, audio_stream(src))
+
 def test_verify_rejects_a_wrong_length(aac, tmp_path):
     d = tmp_path / "x.m4a"
     [c] = cut_tracks(aac, [(6.71, 10.0)], [d])

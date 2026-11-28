@@ -94,21 +94,30 @@ def timeline(path: Path, stream: dict) -> tuple[Fraction, list[str], list[Fracti
     if origin is None or any("pts" not in p or "data_hash" not in p for p in packets):
         raise PacketCutError(f"{path.name}: audio packets lack a usable copy timeline")
     per_tick = Fraction(stream["time_base"]) * int(stream["sample_rate"])
-    decoded = 0
+    # Cuts are placed and verified on this pts timeline, which the copied files carry. DASH
+    # downloads have irregular stts entries ([(4,1024),(1,1016),...,(1,1072)] or a 1023 every 62
+    # frames), so pts wander from the decoded sample count: -224 samples in the cache, and a steady
+    # drift keeps growing with the length (45 samples a minute in one source). So each frame is
+    # checked against where the previous one ended, within half a frame (512 for AAC-LC, 2048 for
+    # ALAC; real downloads stay within 48): that catches a broken timeline (a jump or a gap) at
+    # any length without failing long files that drift.
+    expected, slack = Fraction(0), Fraction(0)
     for f in frames:
         pts = f.get("best_effort_timestamp")
-        if pts is None or abs((pts - origin) * per_tick - decoded) > max(1, per_tick):
+        if pts is None or abs((pts - origin) * per_tick - expected) > max(slack, per_tick):
             raise PacketCutError(f"{path.name}: packet timestamps diverge from the decoded samples")
-        decoded += int(f["nb_samples"])
+        n = int(f["nb_samples"])
+        expected, slack = (pts - origin) * per_tick + n, Fraction(n, 2)
     positions = [(p["pts"] - origin) * per_tick for p in packets]
     if any(a >= b for a, b in zip(positions, positions[1:])):
         raise PacketCutError(f"{path.name}: packet timestamps are not strictly increasing")
-    length = positions[-1] + int(packets[-1].get("duration") or 0) * per_tick
-    # An edit list in whole ms can end a few samples past the last frame; ffmpeg 6.1 / 7.0 stretch the
-    # last packet to it (1032 or 1048 for 1024 samples in real downloads); the copied file keeps
-    # that duration, so it still matches. More than a frame past the decoded audio is broken.
-    if not positions[-1] < length <= decoded + int(frames[-1]["nb_samples"]):
-        raise PacketCutError(f"{path.name}: the last packet's duration does not fit the decoded audio")
+    last = int(packets[-1].get("duration") or 0) * per_tick
+    # The same half-frame rule for the last packet: an edit list in whole ms can end a few samples
+    # past the last frame, and ffmpeg 6.1 / 7.0 stretch the packet to it (1032 or 1048 for 1024
+    # samples in real downloads); the copied file keeps that duration, so it still matches.
+    if not 0 < last <= Fraction(3 * int(frames[-1]["nb_samples"]), 2):
+        raise PacketCutError(f"{path.name}: the last packet's duration does not fit its frame")
+    length = positions[-1] + last
     return length, [p["data_hash"] for p in packets], positions
 
 
@@ -156,7 +165,6 @@ def _verify(path: Path, stream: dict, samples: Fraction, hashes: list[str]) -> N
         raise PacketCutError(f"{path.name}: audio packets differ from the source range")
 
 
-
 def _move_new(src: Path, dst: Path) -> None:
     """Move ``src`` to ``dst`` unless ``dst`` exists, as one step (no check-then-move race)."""
     try:
@@ -195,6 +203,7 @@ def place(moves: list[tuple[Path, Path]], *, overwrite: bool) -> None:
         for src, _ in moves:
             src.unlink(missing_ok=True)
         raise
+
 
 def cut_tracks(src: Path, ranges: list[tuple[float, float]], dsts: list[Path], *,
                overwrite: bool = False) -> list[Cut]:
