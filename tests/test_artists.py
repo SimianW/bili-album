@@ -46,6 +46,16 @@ def test_split_artists(value, names):
     assert split_artists(value) == names
 
 
+def test_known_catalog_names_stay_whole_only_as_whole_names():
+    known = ["A/B", "A/B Project", "周杰伦"]
+    assert split_artists("A/B Project/周杰伦", known) == ["A/B Project", "周杰伦"]       # longest first
+    assert split_artists("周杰伦 feat. a/b project", known) == ["周杰伦", "a/b project"]
+    assert split_artists("A/B Project", ["A/B"]) == ["A", "B Project"]                 # not a whole name there
+    assert split_artists("XA/B", ["A/B"]) == ["XA", "B"]
+    assert split_artists("周杰伦 & 费玉清", ["周杰伦", "费玉清"]) == ["周杰伦", "费玉清"]  # CJK "&" still splits
+    assert split_artists("A/B Project/周杰伦") == ["A", "B Project", "周杰伦"]          # no catalog names
+
+
 def test_join_and_first():
     assert join_artists(["周杰伦 & 费玉清", "费玉清", "林俊杰"]) == "周杰伦/费玉清/林俊杰"
     assert first_artist("周杰伦 & 费玉清") == "周杰伦" and first_artist("AC/DC") == "AC/DC"
@@ -154,3 +164,62 @@ def test_page_preview_uses_the_same_first_artist_rule():
     assert json.loads(out) == [first_artist(c) for c in cases]
     # No lookbehind: Safari before 16.4 rejects it, and a syntax error would stop the whole page script.
     assert "(?<" not in html
+
+
+class _NeteaseHttp:
+    """Offline NetEase: every call answers with the same JSON."""
+    def __init__(self, j):
+        self.j = j
+
+    def get_json(self, url, **kw):
+        return self.j
+
+
+_SONG = {"name": "X", "id": 70, "no": 1, "dt": 4000, "cd": "1", "ar": [{"name": "A/B Project"}, {"name": "周杰伦"}]}
+_ALBUM_JSON = {"code": 200, "songs": [_SONG], "album": {"id": 7, "name": "合作曲", "size": 1,
+                                                       "artists": [{"name": "A/B Project"}, {"name": "周杰伦"}]}}
+
+
+@needs_ffmpeg
+def test_catalog_artist_names_stay_whole_in_tags_and_folder(tmp_path):
+    import json
+    from types import SimpleNamespace
+    from mutagen.mp4 import MP4
+    from bili_album.apply import apply_plan
+    from bili_album.catalog import CatAlbum, Catalog, NetEase
+    from bili_album.config import Config
+    from bili_album.hints import guess_from_title
+    from bili_album.library import import_album
+    from bili_album.plan import Planner, PlanOptions, Seg
+
+    album = NetEase(_NeteaseHttp(_ALBUM_JSON)).album(CatAlbum("netease", "7", "合作曲", ""))
+    assert album.artist == album.tracks[0].artist == "A/B Project/周杰伦"     # string comparisons unchanged
+    assert list(album.artists) == list(album.tracks[0].artists) == ["A/B Project", "周杰伦"]
+    audio = tmp_path / "v.m4a"
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "sine=duration=4",
+                    "-c:a", "aac", str(audio)], check=True)
+    p = Planner(PlanOptions(workdir=tmp_path))
+    p.catalog, p.guess, p.workdir = Catalog(None, []), guess_from_title("合作曲"), tmp_path
+    p.rec = SimpleNamespace(exhausted=False)
+    vi = SimpleNamespace(url="", bvid="", title="合作曲", uploader="")
+    ainfo = {"codec": "aac", "bitrate_kbps": 128, "sample_rate": 44100}
+    plan = p._assemble(vi, audio, ainfo, [], "single", [Seg(0.0, 4.0, cat=album.tracks[0])], album, 4.0)
+    cfg = Config(library_dir=tmp_path / "lib", jellyfin_library_path="/media/music")
+    (tmp_path / "lib").mkdir()
+
+    def cut_and_file(plan: dict, name: str) -> tuple[dict, str]:
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        [f] = apply_plan(path, tmp_path / name).files
+        t = MP4(str(f)).tags
+        free = {k: [bytes(x).decode() for x in t[f"----:com.apple.iTunes:{k}"]] for k in ("ARTISTS", "ALBUMARTISTS")}
+        tags = {"©ART": t["\xa9ART"], "aART": t["aART"], **free}
+        return tags, import_album(path, config=cfg, dry_run=True).dest
+
+    tags, dest = cut_and_file(plan, "catalog")
+    assert tags == {k: ["A/B Project", "周杰伦"] for k in ("©ART", "aART", "ARTISTS", "ALBUMARTISTS")}
+    assert Path(dest).parent == tmp_path / "lib" / "A_B Project"
+    # The same text typed by hand (no catalog names) is split by the usual rules.
+    del plan["album"]["catalog_artists"]
+    tags, dest = cut_and_file(plan, "typed")
+    assert tags["©ART"] == ["A", "B Project", "周杰伦"] and Path(dest).parent.name == "A"

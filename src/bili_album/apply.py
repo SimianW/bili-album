@@ -14,7 +14,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .artists import first_artist, split_artists  # first_artist: also library's folder rule
+from .artists import split_artists
 from .hints import fmt_ts
 from .media import audio_info, cut, image_kind
 from .tag import OPTIONAL, REQUIRED, read_tags, write_tags
@@ -48,7 +48,7 @@ def output_paths(plan: dict, outdir: Path) -> tuple[Path | None, list[Path]]:
     tracks = plan["tracks"]
     if plan["kind"] == "single":
         t = tracks[0]
-        who = "、".join(split_artists(t["artist"])) or "Unknown Artist"
+        who = "、".join(split_artists(t["artist"], plan["album"].get("catalog_artists") or ())) or "Unknown Artist"
         return None, [outdir / f"{sanitize(who)} - {sanitize(t['title'])}.m4a"]
     album = plan["album"]["title"] or (tracks[0]["album"] if tracks else "") or "Unknown Album"
     folder = outdir / sanitize(album)
@@ -156,7 +156,7 @@ def apply_plan(plan_path: Path, outdir: Path, *, force: bool = False, make_zip: 
             "lyrics": t.get("lyrics"), "comment": comment,
             "track": t.get("track_number") or t["index"], "track_total": track_total,
             "disc": t.get("disc_number") or 1, "disc_total": disc_total,
-        }, cover if cover and cover.is_file() else None)
+        }, cover if cover and cover.is_file() else None, known=alb.get("catalog_artists") or ())
     # Folder cover next to the files (Jellyfin reads cover.jpg / cover.png).
     if folder is not None:
         cov = Path(alb.get("cover_path") or "")

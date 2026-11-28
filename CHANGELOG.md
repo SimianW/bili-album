@@ -12,7 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- Albums and songs with several artists now show each artist separately in Jellyfin (for example 周杰伦 and 费玉清 instead of one combined "周杰伦 & 费玉清"), and an album with several album artists is filed under the first one's folder.
+- Albums and songs with several artists now show each artist separately in Jellyfin (for example 周杰伦 and 费玉清 instead of one combined "周杰伦 & 费玉清"), and an album with several album artists is filed under the first one's folder (an album already there with other album artists is never replaced; the import stops instead). Artist names the music catalog lists separately stay whole, even when they contain "/".
 
 ## [0.1.0] - 2026-11-27
 

@@ -24,6 +24,7 @@ from pathlib import Path
 from . import analyze as an
 from .align import align, snap
 from .analyze import Candidate
+from .artists import catalog_names
 from .bilibili import Bilibili, Part, VideoInfo, extract_bvid
 from .catalog import (DERIVED_TRACK, AlbumMatch, CatAlbum, Catalog, CatTrack, latin_only, rank_releases,
                       release_kind)
@@ -595,7 +596,7 @@ class Planner:
                 if kind == "compilation" or ft is None:
                     continue
                 if not ft.artist:
-                    ft.artist = tt.artist
+                    ft.artist, ft.artists = tt.artist, tt.artists
                 tt = ft
             if (tt.provider, tt.id) != (t.provider, t.id) or full.title != al.title:
                 seg.evidence.append(ev("catalog_duration", f"release: {full.artist} - {full.title} "
@@ -1432,8 +1433,6 @@ class Planner:
             if cat_total and abs(covered - cat_total) > max(15.0, 0.03 * cat_total):
                 self.review.append(f"durations: tracks span {covered:.1f}s but the matched catalog tracks add up "
                                    f"to {cat_total:.1f}s")
-        if kind == "compilation" and self.o.text_hints is False:
-            pass
         cat_info = {"provider": album.provider, "id": album.id, "url": album.url} if album else \
             {"provider": "", "id": "", "url": ""}
         if self.rec.exhausted:
@@ -1461,6 +1460,7 @@ class Planner:
             "album": {"title": alb_title, "artist": alb_artist, "year": year, "genre": genre,
                       "track_total": track_total, "disc_total": disc_total, "cover_path": cover,
                       "catalog": cat_info,
+                      "catalog_artists": catalog_names(album, *(s.cat for s in segs)),   # kept whole in tags
                       "match_reason": getattr(self, "album_reason", "")},
             "tracks": tracks,
             "needs_review": bool(self.review),
