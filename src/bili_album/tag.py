@@ -2,7 +2,8 @@
 
 Artist and album artist hold one value per name (``artists.split_artists``), which Jellyfin reads
 as several artists with no library setting, plus the same names in the ``ARTISTS`` /
-``ALBUMARTISTS`` freeform tags other taggers use. :func:`read_tags` joins them back with ``"/"``.
+``ALBUMARTISTS`` freeform tags other taggers use. :func:`read_tags` joins them back with ``"/"``
+(``artist`` / ``album_artist``) and also returns the values as stored (``artists`` / ``album_artists``).
 """
 
 from __future__ import annotations
@@ -69,6 +70,9 @@ def read_tags(path: Path) -> dict:
     for key, atom in TEXT_ATOMS.items():
         v = t.get(atom)
         out[key] = (ARTIST_SEP.join(map(str, v)) if key in MULTI else str(v[0])) if v else ""
+        if key in MULTI:   # the names as stored; ALBUMARTISTS when another tagger wrote one joined aART
+            free = [bytes(x).decode("utf-8", "replace") for x in t.get(MULTI[key]) or []]
+            out[key + "s"] = free if len(free) > len(v or []) else [str(x) for x in v or []]
     trk = t.get("trkn")
     out["track"], out["track_total"] = (trk[0] if trk else (0, 0))
     dsk = t.get("disk")

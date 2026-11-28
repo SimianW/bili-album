@@ -5,7 +5,7 @@ Layout: ``LIBRARY_DIR/<first Album Artist>/<Album>/NN-<Title>.m4a`` plus ``cover
 into a hidden temporary sibling folder on the same filesystem and renamed into
 place, so Jellyfin's real-time monitor never sees half-written files. Nothing
 is overwritten silently: an existing album folder gives a ``duplicate`` result
-unless ``replace=True``.
+unless ``replace=True``, and a folder holding another album (``album_folder``) is never replaced.
 
 After Jellyfin lists the album, :func:`normalize_script` puts back the tool's Simplified
 Chinese where Jellyfin's own metadata fetcher (MusicBrainz) replaced or duplicated a value in
@@ -32,7 +32,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from .apply import PlanError, apply_plan, first_artist, sanitize
+from .album_folder import album_artist_names, destination, path_conflict
+from .apply import PlanError, apply_plan, sanitize
 from .config import Config, load_config
 from .media import image_kind
 from .net import Http, HttpError
@@ -71,7 +72,7 @@ class ImportResult:
     refresh: str = ""                # how the scan was triggered
     reason: str = ""                 # English detail
     reason_code: str = ""            # jellyfin_unreachable | not_listed_in_time | tracks_incomplete |
-                                     # jellyfin_not_configured | duplicate | ""
+                                     # jellyfin_not_configured | duplicate | path_conflict | ""
     timings: dict = field(default_factory=dict)
     # Traditional -> Simplified corrections made in Jellyfin: {item, type, name, field, from, to}
     normalized: list[dict] = field(default_factory=list)
@@ -301,14 +302,6 @@ def _copy_into_place(st: Staged, dest: Path, replace: bool) -> tuple[bool, bool]
         raise
 
 
-def destination(cfg: Config, album_artist: str, album: str) -> tuple[Path, str]:
-    lib = cfg.library_dir
-    if lib is None:
-        raise JellyfinError("BILI_ALBUM_LIBRARY_DIR is not configured")
-    rel = Path(sanitize(first_artist(album_artist) or "Unknown Artist")) / sanitize(album or "Unknown Album")
-    return Path(lib) / rel, f"{cfg.jellyfin_library_path.rstrip('/')}/{rel.as_posix()}"
-
-
 def web_link(cfg: Config, item_id: str, server_id: str) -> str:
     base = cfg.jellyfin_public_url or cfg.jellyfin_url
     return f"{base}/web/#/details?id={item_id}&serverId={server_id}" if base and item_id else ""
@@ -333,7 +326,8 @@ def import_album(source: Path | str, *, config: Config | None = None, replace: b
     # The tags the tool wrote, per destination file name: what Jellyfin should show.
     tags = {name: read_tags(src) for src, name in st.files if Path(name).suffix.lower() == ".m4a"}
     try:
-        dest, cpath = destination(cfg, st.album_artist, st.album)
+        names = album_artist_names(tags.values(), st.album_artist)
+        dest, cpath = destination(cfg, names, st.album)
         if dest_dir:   # tests / throwaway copies: "<artist folder>/<album folder>" under the library
             rel = Path(*[sanitize(x) for x in Path(dest_dir).parts])
             if len(rel.parts) != 2:
@@ -342,11 +336,17 @@ def import_album(source: Path | str, *, config: Config | None = None, replace: b
             cpath = f"{cfg.jellyfin_library_path.rstrip('/')}/{rel.as_posix()}"
         res = ImportResult("dry_run" if dry_run else "imported", album=st.album, album_artist=st.album_artist,
                            dest=str(dest), container_path=cpath, files=[n for _, n in st.files])
-        if dest.exists() and any(dest.iterdir()) and not replace:
-            res.status, res.reason_code = "duplicate", "duplicate"
+        if dest.exists() and any(dest.iterdir()):
             res.existing = sorted(p.name for p in dest.iterdir() if not p.name.startswith("."))
-            res.reason = f"{dest} already holds {len(res.existing)} file(s); pass replace=True to replace this album"
-            return res
+            # Same folder, other album artists: another album, never replaced (album_folder).
+            why = path_conflict(dest, names)
+            if why:
+                res.status, res.reason_code, res.reason = "failed", "path_conflict", why
+                return res
+            if not replace:
+                res.status, res.reason_code = "duplicate", "duplicate"
+                res.reason = f"{dest} already holds {len(res.existing)} file(s); pass replace=True to replace this album"
+                return res
         if dry_run:
             res.reason = "dry run: nothing copied"
             res.replaced = dest.exists()
@@ -754,7 +754,7 @@ def _fix_one(r: FixResult, folder: Path, lib: Path, cfg: Config, jf: Jellyfin | 
     r.album = next((t["album"] for t in vals if t.get("album")), "") or folder.name
     r.album_artist = next((t.get("album_artist") or t.get("artist") for t in vals
                            if t.get("album_artist") or t.get("artist")), "") or folder.parent.name
-    want, want_cpath = destination(cfg, r.album_artist, r.album)
+    want, want_cpath = destination(cfg, album_artist_names(vals, r.album_artist), r.album)
     old_cpath = _cpath(cfg, lib, folder)
     move = want.resolve() != folder
     if move:
