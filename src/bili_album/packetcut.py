@@ -129,7 +129,9 @@ def packet_ranges(ranges: list[tuple[float, float]], rate: int, samples: int,
     out = []
     slack = Fraction(END_SLACK) * rate + (rate + 999) // 1000
     for start, end in ranges:
-        s, e = Fraction(start) * rate, Fraction(end) * rate
+        # str(): the decimal the plan holds (3.2 s is sample 153600 exactly, a packet start), not
+        # the binary float just above it, which would move the cut to the next packet.
+        s, e = Fraction(str(start)) * rate, Fraction(str(end)) * rate
         if samples < e <= samples + slack:
             e = Fraction(samples)
         if not 0 <= s < e <= samples:

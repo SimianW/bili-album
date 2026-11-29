@@ -435,3 +435,12 @@ def test_place_without_hard_links_still_never_overwrites(tmp_path, monkeypatch):
     staged[0].write_bytes(b"new")
     packetcut.place([(staged[0], tmp_path / "a")], overwrite=False)
     assert (tmp_path / "a").read_bytes() == b"new" and not staged[0].exists()
+
+
+def test_a_boundary_exactly_on_a_packet_start_lands_on_that_packet():
+    from fractions import Fraction
+    from bili_album.packetcut import packet_ranges
+    pos = [Fraction(1024 * i) for i in range(300)]
+    # 3.2 s at 48 kHz is sample 153600, the start of packet 150; the float 3.2 lies just above it.
+    got = packet_ranges([(0.0, 3.2), (3.2, 5.0)], 48000, 300 * 1024, pos)
+    assert got[0][1] == got[1][0] == 150
