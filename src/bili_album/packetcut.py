@@ -111,7 +111,8 @@ def timeline(path: Path, stream: dict) -> tuple[Fraction, list[str], list[Fracti
     positions = [(p["pts"] - origin) * per_tick for p in packets]
     if any(a >= b for a, b in zip(positions, positions[1:])):
         raise PacketCutError(f"{path.name}: packet timestamps are not strictly increasing")
-    last = int(packets[-1].get("duration") or 0) * per_tick
+    # ALAC copied from a .caf has no duration on its last packet (stts 0): its frame's length is it.
+    last = int(packets[-1].get("duration") or 0) * per_tick or Fraction(int(frames[-1]["nb_samples"]))
     # The same half-frame rule for the last packet: an edit list in whole ms can end a few samples
     # past the last frame, and ffmpeg 6.1 / 7.0 stretch the packet to it (1032 or 1048 for 1024
     # samples in real downloads); the copied file keeps that duration, so it still matches.
@@ -238,6 +239,7 @@ def cut_tracks(src: Path, ranges: list[tuple[float, float]], dsts: list[Path], *
             raise
         return [Cut(s, e, "encode") for s, e in ranges]
     rate = int(stream["sample_rate"])
+    per_tick = Fraction(stream["time_base"]) * rate
     samples, hashes, positions = timeline(src, stream)
     idx = packet_ranges(ranges, rate, samples, positions)
     bounds = sorted({0, len(positions), *(i for pair in idx for i in pair)})
@@ -249,8 +251,12 @@ def cut_tracks(src: Path, ranges: list[tuple[float, float]], dsts: list[Path], *
         # The segment muxer reads the whole output path as a template: a "%" in a folder name
         # (an album called "100% Love") must be doubled.
         pattern = str(work).replace("%", "%%") + "/segment-%d.m4a"
+        # The last packet gets the duration timeline() measured: without one (ALAC from a .caf) the
+        # segment's edit list ends where that packet starts, and the packet is lost on the next read.
+        tail = round((samples - positions[-1]) / per_tick)
+        last_duration = f"setts=duration=if(eq(N\\,{len(positions) - 1})\\,{tail}\\,DURATION)"
         _ffmpeg("-i", src, "-map", f"0:{stream['index']}", "-map_metadata", "-1", "-map_chapters", "-1",
-                "-c:a", "copy", "-f", "segment", "-segment_format", "ipod",
+                "-c:a", "copy", "-bsf:a", last_duration, "-f", "segment", "-segment_format", "ipod",
                 "-segment_format_options", f"movie_timescale={rate}", "-reset_timestamps", "1",
                 "-break_non_keyframes", "1", "-segment_frames", ",".join(map(str, bounds[1:])),
                 pattern)

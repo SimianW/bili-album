@@ -446,6 +446,20 @@ def test_a_boundary_exactly_on_a_packet_start_lands_on_that_packet():
     assert got[0][1] == got[1][0] == 150
 
 
+def test_alac_from_a_caf_cuts_to_the_end(tmp_path):
+    # The --audio path: its last packet has no duration (stts 0) though the frame holds 1228 samples.
+    from bili_album.media import prepare_offline_audio
+    caf = tmp_path / "src.caf"
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i",
+                    "sine=frequency=440:duration=3:sample_rate=44100", "-ac", "2", "-c:a", "alac", str(caf)],
+                   check=True)
+    src = prepare_offline_audio(caf, tmp_path / "src.m4a")
+    dsts = [tmp_path / "a.m4a", tmp_path / "b.m4a"]
+    cuts = cut_tracks(src, [(0.0, 1.0), (1.0, 3.0)], dsts)
+    assert cuts[1].end == 3.0 and sum((hashes(d) for d in dsts), []) == hashes(src)
+    assert audio_info(dsts[1])["duration"] == pytest.approx(cuts[1].end - cuts[1].start, abs=0.001)
+
+
 def test_place_without_hard_links_removes_a_file_that_fails_to_close(tmp_path, monkeypatch):
     import errno
     import io
