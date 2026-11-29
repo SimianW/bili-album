@@ -177,12 +177,13 @@ def _move_new(src: Path, dst: Path) -> None:
         # No hard links here (exFAT, some network mounts: EPERM / ENOTSUP / EMLINK). An exclusive
         # create still never overwrites; only the copy is not atomic, and it stays this run's file.
         with open(src, "rb") as r:
-            with open(dst, "xb") as w:
-                try:
+            w = open(dst, "xb")    # FileExistsError here: another run's file, left alone
+            try:
+                with w:            # a failure at close (ENOSPC, EFBIG) must not leave a partial dst
                     shutil.copyfileobj(r, w)
-                except BaseException:
-                    dst.unlink(missing_ok=True)
-                    raise
+            except BaseException:
+                dst.unlink(missing_ok=True)
+                raise
     src.unlink()
 
 

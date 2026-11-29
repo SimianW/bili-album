@@ -444,3 +444,25 @@ def test_a_boundary_exactly_on_a_packet_start_lands_on_that_packet():
     # 3.2 s at 48 kHz is sample 153600, the start of packet 150; the float 3.2 lies just above it.
     got = packet_ranges([(0.0, 3.2), (3.2, 5.0)], 48000, 300 * 1024, pos)
     assert got[0][1] == got[1][0] == 150
+
+
+def test_place_without_hard_links_removes_a_file_that_fails_to_close(tmp_path, monkeypatch):
+    import errno
+    import io
+
+    class FailsAtClose(io.FileIO):
+        def close(self):
+            if not self.closed:
+                super().close()
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+    def no_links(*a):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+    monkeypatch.setattr(packetcut.os, "link", no_links)
+    monkeypatch.setattr(packetcut, "open", lambda p, mode: FailsAtClose(p, mode[0]) if "x" in mode
+                        else open(p, mode), raising=False)
+    staged = tmp_path / ".s0"
+    staged.write_bytes(b"new")
+    with pytest.raises(OSError, match="No space"):
+        packetcut.place([(staged, tmp_path / "a")], overwrite=False)
+    assert not (tmp_path / "a").exists() and not staged.exists()
